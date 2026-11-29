@@ -58,6 +58,31 @@ A delivery acknowledgement means the session accepted the follow-up. It does not
 | `dedupeCapacity` | `10000` | Remembered external message IDs. |
 | `maxMessagesPerRead` | `100` | Maximum messages returned per read. |
 
+## Session scope (this fork)
+
+Upstream registers `session_send` for every session in the host, so any session
+can message any other by id or title. This fork adds a scope guard that requires
+a caller and a target to be members of the SAME group. Two groups never reach
+each other, and a session in no group cannot send at all.
+
+| Field | Default | Purpose |
+| --- | --- | --- |
+| `scope.enabled` | `true` | `false` restores the unguarded upstream behaviour. |
+| `scope.path` | `$DSH_HOME/bridge-scope.json` | The allowlist file. |
+
+Pair from the GUI: a **Bridge** row sits under the composer in every session.
+Select **+ Pair a session** and pick the peer. The peer becomes a chip; `×`
+unpairs it. The allowlist is re-read at every send, so a click takes effect at
+once. A missing, unreadable, invalid, or empty file refuses every send rather
+than permitting it.
+
+```json
+{ "groups": [ { "name": "Release", "sessions": ["session-<id-a>", "session-<id-b>"], "titles": [] } ] }
+```
+
+A flat `{ "sessions": [], "titles": [] }` from an early version still loads, as
+one group named `default`.
+
 ## Plugin integration
 
 `ctx.dshBridge` is the public service. Trusted transports call `deliverExternal()` so local and external delivery share the same follow-up and audit path. Its optional `signal` carries cancellation through session resolution.
