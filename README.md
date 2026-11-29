@@ -12,13 +12,20 @@
 
 Let sessions in one DeepSeek Harness host discover each other and exchange messages. Bridge is the local foundation beneath Chat rooms and trusted Weave delivery.
 
-## Three tools, one local host
+## Four tools, one local host
 
 | Tool | Purpose |
 | --- | --- |
 | `session_list` | Discover sessions and their current state. |
 | `session_send` | Send by exact session ID or human-readable title. |
+| `session_reply` | Answer the session that last delivered a message here. |
 | `session_messages` | Read a bounded recent delivery log. |
+
+A delivery arrives as a user message, so the receiving agent reads it in its own
+conversation. Text that agent writes into that conversation stays there: only
+`session_reply` or `session_send` reaches another session. Every delivered
+message carries that reminder, so the receiver knows how to answer without
+naming a target.
 
 ## Quick start
 
