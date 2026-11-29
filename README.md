@@ -90,6 +90,35 @@ than permitting it.
 A flat `{ "sessions": [], "titles": [] }` from an early version still loads, as
 one group named `default`.
 
+## Loop control (this fork)
+
+Two agents that confirm each other will keep confirming. The local logs show a
+21-message alternating run whose gaps compressed from 11 minutes to 0.3 minutes,
+at 3.4k-5.9k characters per message. A prompt cannot stop it: one message said
+`Agreed on stopping` and the exchange continued for five more rounds. So the brake
+sits inside the bridge, below the model.
+
+| Rule | Default | Effect |
+| --- | --- | --- |
+| `loop.maxAutoReplies` | `3` | Automatic `session_reply` calls per exchange, then refused. |
+| `loop.maxPerWindow` | `8` | Messages per pair per window, whichever tool is used. |
+| `loop.windowMs` | `900000` | The window, 15 minutes. |
+| `loop.chainIdleMs` | `1800000` | Silence that ends an exchange, 30 minutes. |
+| `loop.enabled` | `true` | `false` restores the unguarded upstream behaviour. |
+
+A deliberate `session_send` reopens the exchange with a full reply budget; a
+reply cannot. A message with `closing: true` ends the exchange outright, so the
+peer cannot answer it automatically. Re-pairing in the composer dock resets the
+brake on that pair.
+
+Every delivered message carries the remaining budget, so the receiving agent
+reads how much room is left before it writes anything:
+
+```
+[Reply with session_reply only if an answer is needed: 2 automatic replies left in this exchange.]
+[This exchange is closed. Do not reply. If new work needs a message, use session_send.]
+```
+
 ## Plugin integration
 
 `ctx.dshBridge` is the public service. Trusted transports call `deliverExternal()` so local and external delivery share the same follow-up and audit path. Its optional `signal` carries cancellation through session resolution.

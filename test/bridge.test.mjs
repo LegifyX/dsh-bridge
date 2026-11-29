@@ -207,8 +207,12 @@ test("title lookup passes the projection-cache inherited cut", async () => {
 });
 
 test("Config exposes the deployment-varying bounds with defaults", () => {
-  assert.deepEqual(Config({}), { recentMessages: 1000, dedupeCapacity: 10000, maxMessagesPerRead: 100 });
-  assert.deepEqual(Config({ recentMessages: 3 }), { recentMessages: 3, dedupeCapacity: 10000, maxMessagesPerRead: 100 });
+  const loop = { enabled: true, maxAutoReplies: 3, maxPerWindow: 8, windowMs: 900000, chainIdleMs: 1800000 };
+  assert.deepEqual(Config({}), { recentMessages: 1000, dedupeCapacity: 10000, maxMessagesPerRead: 100, loop });
+  assert.deepEqual(Config({ recentMessages: 3 }), { recentMessages: 3, dedupeCapacity: 10000, maxMessagesPerRead: 100, loop });
+  // The loop brake is configurable from the row, and can be switched off.
+  assert.equal(Config({ loop: { enabled: false } }).loop.enabled, false);
+  assert.equal(Config({ loop: { maxAutoReplies: 1 } }).loop.maxAutoReplies, 1);
 });
 
 test("the retained-message bound follows the configured capacity", async () => {
