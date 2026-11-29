@@ -111,6 +111,12 @@ reply cannot. A message with `closing: true` ends the exchange outright, so the
 peer cannot answer it automatically. Re-pairing in the composer dock resets the
 brake on that pair.
 
+The composer dock shows the count for each paired peer, so you can read it
+without opening the logs. The chip reads `2 left`, or `closed` once the
+exchange is spent; hover it for the reply budget and the pair rate limit. The
+dock refreshes the count every 8 seconds and asks for the session list only when
+the picker opens, so the poll stays cheap.
+
 Every delivered message carries the remaining budget, so the receiving agent
 reads how much room is left before it writes anything:
 
