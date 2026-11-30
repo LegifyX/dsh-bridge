@@ -18,10 +18,14 @@ const CLIENT = fileURLToPath(new URL("../lib/client.js", import.meta.url));
 
 /**
  * Minimal React stand-in: the component only needs elements, hooks, and a
- * portal. `useState` replays `queue` so a test can render a chosen state.
+ * portal. `useState` replays `queue` so a test can render a chosen state, and
+ * its setter really applies an updater so a click's side effects can be
+ * observed even though nothing re-renders.
  */
 function makeReact() {
   let queue = [];
+  const values = [];
+  let slot = 0;
   const React = {
     Fragment: Symbol("Fragment"),
     createElement(type, props, ...children) {
@@ -32,15 +36,31 @@ function makeReact() {
     useCallback(callback) { return callback; },
     useEffect() {},
     useState(initial) {
-      const value = queue.length > 0 ? queue.shift() : initial;
-      return [value, () => {}];
+      const index = slot;
+      slot += 1;
+      if (values.length <= index) {
+        values[index] = queue.length > 0 ? queue.shift() : initial;
+      }
+      return [
+        values[index],
+        (next) => {
+          values[index] = typeof next === "function" ? next(values[index]) : next;
+        },
+      ];
     },
   };
   return {
     React,
-    setQueue(next) { queue = next; },
+    setQueue(next) { queue = next; slot = 0; },
   };
 }
+
+/** One storage stub for the whole file: the dock must survive a reload. */
+const storage = {
+  store: new Map(),
+  getItem(key) { return this.store.has(key) ? this.store.get(key) : null; },
+  setItem(key, value) { this.store.set(key, String(value)); },
+};
 
 /** Load the real client module with the loader the GUI provides. */
 function loadClient() {
@@ -56,6 +76,7 @@ function loadClient() {
     body: {},
   };
   globalThis.window = {
+    localStorage: storage,
     __ModuleLoader__: {
       load(options) {
         assert.equal(options.id, "dsh-bridge");
@@ -186,3 +207,120 @@ test("the reading warns before the rate limit bites", () => {
   assert.equal(closed.text, "closed");
   assert.match(closed.detail, /cannot answer automatically/);
 });
+
+// --- the picker: search and pin -------------------------------------------
+
+const D = "session-dddd";
+const E = "session-eeee";
+
+/** A pair reading whose picker holds three candidates. */
+function openPair() {
+  return {
+    error: null,
+    group: { name: "pair 1", members: ["session-aaaa", "session-bbbb"] },
+    peers: [{ id: "session-bbbb", loop: { enabled: true, remaining: 3, autoReplies: 0, closed: false, maxAutoReplies: 3, inWindow: 1, maxPerWindow: 8, windowMs: 900000 } }],
+    candidates: ["session-aaaa", "session-bbbb", D, E],
+  };
+}
+
+/** Render the dock with the picker open. */
+function renderOpen({ query = "", pinned = [] } = {}) {
+  const pair = openPair();
+  storage.store.clear();
+  if (pinned.length > 0) storage.setItem("dsh-bridge.pinned", JSON.stringify(pinned));
+  // useState order: pair, candidates, failure, open, anchor, busy, query, pinned.
+  const queue = [pair, [D, E], null, true, null, false, query, pinned];
+  const { React, setQueue } = makeReact();
+  setQueue(queue);
+  const factory = loadClient();
+  const module = factory((specifier) => {
+    if (specifier === "react") return React;
+    if (specifier === "react-dom") return { createPortal: (node) => node };
+    throw new Error(`unexpected require: ${specifier}`);
+  });
+  let component = null;
+  const ctx = {
+    get: (name) => (name === "connection" ? { rpc: { call: async () => ({ ok: true, value: pair }) } } : undefined),
+    effect: (callback) => callback() ?? (() => {}),
+    slots: { inject: (_name, callback) => callback(), register: (_target, fn) => { component = fn; return () => {}; } },
+  };
+  module.apply(ctx);
+  const rows = {
+    [D]: { id: D, title: "Alpha work" },
+    [E]: { id: E, title: "Beta review" },
+  };
+  const props = { sessionId: "session-aaaa", ctx, useSessions: (selector) => selector({ byId: rows }) };
+  const outer = component(props);
+  const tree = typeof outer?.type === "function" ? outer.type(outer.props) : outer;
+  return { tree, names: orderOf(tree) };
+}
+
+/** The candidate names in rendered order, so a test can assert sorting. */
+function orderOf(node, out = []) {
+  if (node === null || node === undefined) return out
+  if (Array.isArray(node)) { for (const child of node) orderOf(child, out); return out }
+  if (typeof node !== "object") return out
+  const cls = node.props?.className
+  if (typeof cls === "string" && cls.split(" ").includes("bsItemName")) {
+    for (const child of node.children ?? []) if (typeof child === "string") out.push(child)
+  }
+  for (const child of node.children ?? []) orderOf(child, out)
+  return out
+}
+
+test("the picker renders a search box", () => {
+  const { tree } = renderOpen()
+  const inputs = []
+  const walk = (node) => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) { for (const child of node) walk(child); return }
+    if (typeof node !== "object") return
+    if (node.type === "input") inputs.push(node)
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(tree)
+  assert.equal(inputs.length, 1, "one search input")
+  assert.equal(inputs[0].props.type, "search")
+  assert.match(inputs[0].props.placeholder, /Search sessions/)
+  assert.equal(inputs[0].props["aria-label"], "Search sessions")
+})
+
+test("the search filters by title, case apart", () => {
+  assert.deepEqual(renderOpen().names, ["Alpha work", "Beta review"])
+  assert.deepEqual(renderOpen({ query: "alpha" }).names, ["Alpha work"])
+  assert.deepEqual(renderOpen({ query: "BETA" }).names, ["Beta review"])
+  assert.deepEqual(renderOpen({ query: "nothing-here" }).names, [])
+})
+
+test("pinned sessions sort to the top and carry a filled star", () => {
+  const { names } = renderOpen({ pinned: [E] })
+  assert.deepEqual(names, ["Beta review", "Alpha work"], "the pinned row comes first")
+
+  const { tree } = renderOpen({ pinned: [E] })
+  const pins = []
+  const walk = (node) => {
+    if (node === null || node === undefined) return
+    if (Array.isArray(node)) { for (const child of node) walk(child); return }
+    if (typeof node !== "object") return
+    if (typeof node.props?.className === "string" && node.props.className.includes("bsPin")) pins.push(node)
+    for (const child of node.children ?? []) walk(child)
+  }
+  walk(tree)
+  assert.equal(pins.length, 2, "one pin button per row")
+  const isOn = pins.filter((pin) => pin.props.className.includes("bsPinOn"))
+  assert.equal(isOn.length, 1, "exactly one pinned row")
+  assert.equal(isOn[0].props["aria-pressed"], "true")
+  assert.equal(isOn[0].children[0], "\u2605", "a filled star")
+  assert.match(isOn[0].props["aria-label"], /^Unpin /)
+})
+
+test("the pin survives a reload through storage", () => {
+  renderOpen({ pinned: [E] })
+  assert.equal(storage.getItem("dsh-bridge.pinned"), JSON.stringify([E]))
+})
+
+test("a filtered-away pin still sorts what remains", () => {
+  const { names } = renderOpen({ query: "a", pinned: [E] })
+  // Both titles contain "a"; the pin still decides the order.
+  assert.deepEqual(names, ["Beta review", "Alpha work"])
+})

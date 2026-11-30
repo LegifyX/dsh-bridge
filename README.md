@@ -111,11 +111,20 @@ reply cannot. A message with `closing: true` ends the exchange outright, so the
 peer cannot answer it automatically. Re-pairing in the composer dock resets the
 brake on that pair.
 
+A prompt from you resets the brake. Any human message in either session clears
+that session's reply budget and rate-limit window, so after you step in the
+two agents may talk again. Only `source.kind === "user"` counts: bridge
+deliveries and context injections do not, so the agents cannot reset it
+themselves.
+
 The composer dock shows the count for each paired peer, so you can read it
 without opening the logs. The chip reads `2 left`, or `closed` once the
 exchange is spent; hover it for the reply budget and the pair rate limit. The
 dock refreshes the count every 8 seconds and asks for the session list only when
 the picker opens, so the poll stays cheap.
+
+The picker has a search box and a pin per row. Pinned sessions sort to the top
+and are remembered in this browser, so a long list does not need scrolling.
 
 Every delivered message carries the remaining budget, so the receiving agent
 reads how much room is left before it writes anything:
