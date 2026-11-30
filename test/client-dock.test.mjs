@@ -52,6 +52,8 @@ function makeReact() {
   return {
     React,
     setQueue(next) { queue = next; slot = 0; },
+    /** Reset the hook cursor so the next render replays from the same slots. */
+    beginRender() { slot = 0; },
   };
 }
 
@@ -323,4 +325,74 @@ test("a filtered-away pin still sorts what remains", () => {
   const { names } = renderOpen({ query: "a", pinned: [E] })
   // Both titles contain "a"; the pin still decides the order.
   assert.deepEqual(names, ["Beta review", "Alpha work"])
+})
+
+test("clicking + opens the picker, and clicking again closes it", () => {
+  // The panel opened from a click, so the click path is what must be tested:
+  // the toggle used to run two setState calls inside an updater, which React is
+  // free to call more than once, and the row stopped opening.
+  const pair = openPair()
+  storage.store.clear()
+  const { React, setQueue, beginRender } = makeReact()
+  // pair, candidates, failure, open=false, anchor, busy, query, pinned.
+  setQueue([pair, [], null, false, null, false, "", []]);
+  const factory = loadClient();
+  const module = factory((specifier) => {
+    if (specifier === "react") return React;
+    if (specifier === "react-dom") return { createPortal: (node) => node };
+    throw new Error(`unexpected require: ${specifier}`);
+  });
+  let component = null;
+  const ctx = {
+    get: (name) => (name === "connection" ? { rpc: { call: async () => ({ ok: true, value: pair }) } } : undefined),
+    effect: (callback) => callback() ?? (() => {}),
+    slots: { inject: (_name, callback) => callback(), register: (_target, fn) => { component = fn; return () => {}; } },
+  };
+  module.apply(ctx);
+
+  /** Render the dock, expanding the registered wrapper one level. */
+  const render = () => {
+    beginRender()
+    const props = { sessionId: "session-aaaa", ctx, useSessions: (selector) => selector({ byId: {} }) };
+    const outer = component(props);
+    return typeof outer?.type === "function" ? outer.type(outer.props) : outer;
+  };
+
+  /** Find the first node matching a predicate. */
+  const find = (node, predicate) => {
+    if (node === null || node === undefined) return null
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = find(child, predicate)
+        if (hit !== null) return hit
+      }
+      return null
+    }
+    if (typeof node !== "object") return null
+    if (predicate(node)) return node
+    for (const child of node.children ?? []) {
+      const hit = find(child, predicate)
+      if (hit !== null) return hit
+    }
+    return null
+  }
+
+  // Closed: no search box.
+  const closed = render()
+  assert.equal(find(closed, (node) => node.type === "input"), null, "the picker starts closed")
+
+  // Click the plus.
+  const add = find(closed, (node) => typeof node.props?.className === "string" && node.props.className.includes("bsAdd"))
+  assert.ok(add, "the add button is present")
+  add.props.onClick()
+  const opened = render()
+  const search = find(opened, (node) => node.type === "input")
+  assert.ok(search, "the click opens the picker")
+  assert.equal(search.props.type, "search")
+
+  // Click the same button again: the label is now Close.
+  const close = find(opened, (node) => typeof node.props?.className === "string" && node.props.className.includes("bsAdd"))
+  assert.equal(close.children[0], "Close")
+  close.props.onClick()
+  assert.equal(find(render(), (node) => node.type === "input"), null, "the second click closes it")
 })
